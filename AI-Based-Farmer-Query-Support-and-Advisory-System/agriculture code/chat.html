@@ -1,0 +1,284 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero-card">
+    <div>
+        <span class="eyebrow">Multilingual Assistant</span>
+        <h1>Ask by text or voice and hear the reply back</h1>
+        <p class="lead">
+            Voice input now follows a stricter pipeline: record, save, detect language, convert
+            speech using Google Speech Recognition, and then send the text to the model in the same
+            language for a matching reply.
+        </p>
+    </div>
+    <div class="stat-chip">
+        <span>Languages</span>
+        <strong>English, Hindi, Telugu</strong>
+    </div>
+</section>
+
+<section class="chat-layout">
+    <div class="glass-card">
+        <div class="section-header">
+            <div>
+                <p class="section-kicker">Send Message</p>
+                <h2>Type your question</h2>
+            </div>
+        </div>
+
+        <div class="input-stack">
+            <div class="upload-panel">
+                <label for="languageSelect" class="upload-label">Choose conversation language</label>
+                <select id="languageSelect">
+                    <option value="en">English</option>
+                    <option value="hi">Hindi</option>
+                    <option value="te">Telugu</option>
+                </select>
+            </div>
+            <textarea id="textInput" rows="5" placeholder="Ask about crop health, disease, irrigation, fertilizer, or upload voice input."></textarea>
+            <div class="upload-panel">
+                <label for="imageInput" class="upload-label">Attach crop image</label>
+                <input type="file" id="imageInput" accept="image/*">
+                <img id="imagePreview" class="image-preview hidden" alt="Selected crop preview">
+            </div>
+            <button onclick="sendText()" class="primary-btn">Send text message</button>
+        </div>
+    </div>
+
+    <div class="glass-card">
+        <div class="section-header">
+            <div>
+                <p class="section-kicker">Voice Controls</p>
+                <h2>Record, save, detect, and send</h2>
+            </div>
+            <div id="recordingStatus" class="status-badge">Idle</div>
+        </div>
+
+        <div class="voice-controls">
+            <button onclick="startRecording()" class="secondary-btn">Start recording</button>
+            <button onclick="stopRecording()" class="secondary-btn">Stop recording</button>
+            <button onclick="submitAudio()" class="primary-btn">Send voice message</button>
+        </div>
+    </div>
+</section>
+
+<section class="glass-card response-panel">
+    <div class="section-header">
+        <div>
+            <p class="section-kicker">Assistant Output</p>
+            <h2>Transcript and response</h2>
+        </div>
+        <div id="languageBadge" class="status-badge">Language: --</div>
+    </div>
+
+    <div id="errorBox" class="error-box hidden"></div>
+
+    <div class="response-grid">
+        <div class="response-card">
+            <p class="response-label">Extracted / input text</p>
+            <p id="transcriptText" class="response-copy muted-text">Your message or transcribed speech will appear here.</p>
+        </div>
+
+        <div class="response-card">
+            <p class="response-label">Assistant response</p>
+            <p id="responseText" class="response-copy">The AI reply will appear here in the same language.</p>
+        </div>
+    </div>
+
+    <div class="audio-panel">
+        <p class="response-label">Audio reply</p>
+        <audio id="audioPlayer" controls></audio>
+    </div>
+</section>
+
+<script>
+let mediaRecorder;
+let audioChunks = [];
+let audioBlob = null;
+let activeStream = null;
+let audioMimeType = "audio/webm";
+
+const transcriptText = document.getElementById("transcriptText");
+const responseText = document.getElementById("responseText");
+const audioPlayer = document.getElementById("audioPlayer");
+const recordingStatus = document.getElementById("recordingStatus");
+const languageBadge = document.getElementById("languageBadge");
+const errorBox = document.getElementById("errorBox");
+const imageInput = document.getElementById("imageInput");
+const imagePreview = document.getElementById("imagePreview");
+const languageSelect = document.getElementById("languageSelect");
+
+function setStatus(text) {
+    recordingStatus.innerText = text;
+}
+
+function setLanguageBadge(lang) {
+    const labels = {
+        en: "English",
+        hi: "Hindi",
+        te: "Telugu"
+    };
+    languageBadge.innerText = `Language: ${labels[lang] || lang || "--"}`;
+}
+
+function showError(message) {
+    errorBox.innerText = message;
+    errorBox.classList.remove("hidden");
+}
+
+function clearError() {
+    errorBox.innerText = "";
+    errorBox.classList.add("hidden");
+}
+
+function appendSelectedImage(formData) {
+    const selectedImage = imageInput.files[0];
+    if (selectedImage) {
+        formData.append("image", selectedImage);
+    }
+}
+
+function appendSelectedLanguage(formData) {
+    formData.append("language", languageSelect.value);
+}
+
+function updateResponseUI(data) {
+    transcriptText.innerText = data.transcript || "No input text available.";
+    responseText.innerText = data.answer || "No response received.";
+    audioPlayer.src = data.audio || "";
+    setLanguageBadge(data.language);
+    clearError();
+}
+
+async function sendFormData(formData) {
+    try {
+        setStatus("Processing");
+
+        const res = await fetch("/ask", {
+            method: "POST",
+            body: formData
+        });
+
+        const contentType = res.headers.get("content-type") || "";
+        let data;
+
+        if (contentType.includes("application/json")) {
+            data = await res.json();
+        } else {
+            const rawText = await res.text();
+            throw new Error(rawText || "Server returned a non-JSON response.");
+        }
+
+        if (!res.ok) {
+            throw new Error(data.error || "Unable to process request.");
+        }
+
+        updateResponseUI(data);
+        setStatus("Ready");
+    } catch (error) {
+        showError(error.message);
+        setStatus("Idle");
+    }
+}
+
+async function startRecording() {
+    audioChunks = [];
+    audioBlob = null;
+    clearError();
+
+    try {
+        activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const preferredMimeTypes = [
+            "audio/webm;codecs=opus",
+            "audio/webm",
+            "audio/ogg;codecs=opus",
+            "audio/mp4"
+        ];
+        const supportedMimeType = preferredMimeTypes.find(type => MediaRecorder.isTypeSupported(type));
+
+        mediaRecorder = supportedMimeType
+            ? new MediaRecorder(activeStream, { mimeType: supportedMimeType })
+            : new MediaRecorder(activeStream);
+        audioMimeType = mediaRecorder.mimeType || supportedMimeType || "audio/webm";
+
+        mediaRecorder.ondataavailable = event => {
+            audioChunks.push(event.data);
+        };
+
+        mediaRecorder.onstop = () => {
+            audioBlob = new Blob(audioChunks, { type: audioMimeType });
+            if (activeStream) {
+                activeStream.getTracks().forEach(track => track.stop());
+            }
+            setStatus("Recording saved");
+        };
+
+        mediaRecorder.start();
+        setStatus("Recording");
+    } catch (error) {
+        showError("Microphone access was denied or unavailable.");
+        setStatus("Idle");
+    }
+}
+
+function stopRecording() {
+    if (mediaRecorder && mediaRecorder.state !== "inactive") {
+        mediaRecorder.stop();
+    }
+}
+
+function submitAudio() {
+    const selectedImage = imageInput.files[0];
+
+    if (!audioBlob && !selectedImage) {
+        showError("Record audio first, or upload an image to analyze.");
+        return;
+    }
+
+    const formData = new FormData();
+    if (audioBlob) {
+        const extensionMap = {
+            "audio/webm": "webm",
+            "audio/webm;codecs=opus": "webm",
+            "audio/ogg;codecs=opus": "ogg",
+            "audio/mp4": "mp4"
+        };
+        const audioExtension = extensionMap[audioMimeType] || "webm";
+        formData.append("audio", audioBlob, `recording.${audioExtension}`);
+    }
+    appendSelectedLanguage(formData);
+    appendSelectedImage(formData);
+    sendFormData(formData);
+}
+
+function sendText() {
+    const text = document.getElementById("textInput").value.trim();
+    const selectedImage = imageInput.files[0];
+
+    if (!text && !selectedImage) {
+        showError("Please type a message or upload an image before sending.");
+        return;
+    }
+
+    const formData = new FormData();
+    if (text) {
+        formData.append("text", text);
+    }
+    appendSelectedLanguage(formData);
+    appendSelectedImage(formData);
+    sendFormData(formData);
+}
+
+imageInput.addEventListener("change", () => {
+    const selectedImage = imageInput.files[0];
+
+    if (!selectedImage) {
+        imagePreview.src = "";
+        imagePreview.classList.add("hidden");
+        return;
+    }
+
+    imagePreview.src = URL.createObjectURL(selectedImage);
+    imagePreview.classList.remove("hidden");
+});
+</script>
+{% endblock %}

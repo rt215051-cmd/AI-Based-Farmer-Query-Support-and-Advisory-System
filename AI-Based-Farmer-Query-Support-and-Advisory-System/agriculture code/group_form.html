@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero-card">
+    <div>
+        <span class="eyebrow">Precision Agriculture</span>
+        <h1>Build a smarter crop health profile</h1>
+        <p class="lead">
+            Enter field, weather, and vegetation signals step by step to generate a cleaner
+            crop assessment and continue with multilingual AI guidance.
+        </p>
+    </div>
+    <div class="stat-chip">
+        <span>Step {{ step }}</span>
+        <strong>{{ total }} stage workflow</strong>
+    </div>
+</section>
+
+<section class="glass-card">
+    <div class="section-header">
+        <div>
+            <p class="section-kicker">Assessment Form</p>
+            <h2>Step {{ step }} of {{ total }}</h2>
+        </div>
+        <div class="progress-pill">{{ ((step / total) * 100) | round(0) | int }}% complete</div>
+    </div>
+
+    <div class="progress-track">
+        <div class="progress-fill" style="width: {{ (step / total) * 100 }}%;"></div>
+    </div>
+
+    <form method="POST" class="field-grid">
+        {% for field in fields %}
+            <div class="field-card">
+                <label for="{{ field }}">{{ field.replace("_", " ") }}</label>
+
+                {% if field == "Crop_Type" %}
+                    <select name="{{ field }}" id="{{ field }}" required>
+                        <option value="Wheat">Wheat</option>
+                        <option value="Rice">Rice</option>
+                        <option value="Maize">Maize</option>
+                    </select>
+                {% else %}
+                    <input type="number" step="any" name="{{ field }}" id="{{ field }}" placeholder="Enter {{ field.replace('_', ' ').lower() }}" required>
+                {% endif %}
+            </div>
+        {% endfor %}
+
+        <div class="form-actions">
+            <button type="submit" class="primary-btn">Continue to next step</button>
+        </div>
+    </form>
+</section>
+
+{% endblock %}
